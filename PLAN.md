@@ -1,6 +1,6 @@
 # Noise Reducer: Plan
 
-Status: **nearly final, one open question**. No app code written yet.
+Status: **built**. Remaining: turn on GitHub Pages and check on the Pixel 9.
 
 ## Goal
 
@@ -18,13 +18,14 @@ The video is never uploaded. There is no backend.
 
 | Topic | Decision |
 |---|---|
-| Content | Music |
+| Content | Music with steady noise (hiss, hum, fan) |
 | Must work on | Pixel 9 (Android, Chrome assumed). Other browsers are best effort |
 | Length | Short clips up to a full song |
 | Noise reduction | Strength slider |
 | Enhance | Knob, starts at 0; the user decides whether to apply any |
 | Preview | Before/after, prior to export |
 | Hosting | GitHub Pages |
+| Interface | Material UI |
 
 ## Processing pipeline
 
@@ -33,8 +34,9 @@ The video is never uploaded. There is no backend.
 
 - **Video is copied untouched.** No quality loss, and much faster than re-encoding.
 - **Only audio is decoded and re-encoded**, since it is the only thing that changes.
-- **Streaming.** Work happens in chunks in a Web Worker, so the page stays
-  responsive and the whole file is not held in memory.
+- **Memory.** Work happens in a Web Worker, so the page stays responsive. The picture
+  is streamed from file to file. The sound is held in memory (about 23 MB a minute per
+  copy, several copies) so preview and export are identical.
 - **Sync.** The denoiser's delay is compensated, and original timestamps
   (including a non-zero audio start) are preserved.
 
@@ -43,9 +45,9 @@ The video is never uploaded. There is no backend.
 | Part | Proposal | Why |
 |---|---|---|
 | Read/write video | Mediabunny (MPL-2.0) + browser WebCodecs | Built for in-browser media conversion; far lighter than ffmpeg.wasm, whose core is GPL |
-| AAC fallback | `@mediabunny/aac-encoder` | For browsers that cannot encode AAC themselves; loaded only if needed |
+| AAC encoding | `@mediabunny/aac-encoder` | Always used, so sound timing is the same in every browser |
 | Noise reduction | Our own spectral reduction (DSP, no AI model) | Speech models remove music; see below |
-| App | TypeScript + Vite, no UI framework | One small screen; builds to static files |
+| App | TypeScript, React, Material UI, Vite | Builds to static files |
 
 All libraries and WASM files are served from the app itself, with no
 third-party CDN requests at runtime.
@@ -55,9 +57,9 @@ third-party CDN requests at runtime.
 AI speech denoisers (DeepFilterNet, RNNoise) are ruled out: they are trained to keep
 voices and would treat instruments as noise. Instead:
 
-1. **Learn the noise.** Find the quietest part of the recording, ideally a moment
-   before or after the music, and measure its noise at each frequency. The user can
-   optionally mark a noise-only moment themselves, which is more reliable.
+1. **Learn the noise.** For each frequency, track the level the recording keeps
+   falling back to, and follow it over time because phones adjust their gain. The user
+   can instead point at a noise-only second.
 2. **Turn the noise down** at each frequency by an amount set by the strength slider,
    with smoothing to limit "watery" artifacts.
 3. **Protect the music.** Note attacks are preserved, and stereo channels are treated
@@ -89,7 +91,9 @@ One **Enhance** knob, 0 to 100%, drives this chain:
 Safeguards:
 
 - **Leftover noise:** lifting quiet parts also lifts remaining noise. The leveler does
-  not boost pauses below a noise threshold, and its maximum boost is capped.
+  not boost pauses below a noise threshold (it dips them slightly), and its boost is capped.
+- **Bumps:** loudness is measured so that one knock does not count, and knocks far above
+  the music are pulled down towards it.
 - **0% bypasses the whole stage**, except the limiter as a clipping safety net.
 - **The knob starts at 0.** Nothing is applied unless the user chooses it.
 - Loudness must be measured first, so the audio is processed in two passes.
@@ -126,8 +130,3 @@ codec, or unsupported browser.
 - **Android may stop background tabs**, so the app should stay open during export.
 - **Surround audio** may need downmixing to stereo.
 - **Denoising music is a trade-off.** Quality depends heavily on the type of noise.
-
-## Open question
-
-What is the noise in the recordings: steady (hiss, hum, fan) or changing (crowd,
-talking, wind)? Steady noise suits this plan; changing noise would need a rethink.

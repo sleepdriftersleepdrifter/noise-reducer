@@ -1,0 +1,9 @@
+{
+  "name": "Noise Reducer",
+  "short_name": "Noise Reducer",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#14171a",
+  "theme_color": "#14171a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

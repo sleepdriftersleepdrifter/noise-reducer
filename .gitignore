@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.mp4
+*.mov
+*.webm
+*.wav
