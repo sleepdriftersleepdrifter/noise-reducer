@@ -1,6 +1,6 @@
 # Noise Reducer: Plan
 
-Status: **draft, awaiting answers to the open questions**. No app code written yet.
+Status: **nearly final, one open question**. No app code written yet.
 
 ## Goal
 
@@ -13,6 +13,18 @@ A web app that, once loaded, runs entirely on the user's device:
 4. Export a new video file.
 
 The video is never uploaded. There is no backend.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Content | Music |
+| Must work on | Pixel 9 (Android, Chrome assumed). Other browsers are best effort |
+| Length | Short clips up to a full song |
+| Noise reduction | Strength slider |
+| Enhance | Knob, starts at 0; the user decides whether to apply any |
+| Preview | Before/after, prior to export |
+| Hosting | GitHub Pages |
 
 ## Processing pipeline
 
@@ -32,19 +44,29 @@ The video is never uploaded. There is no backend.
 |---|---|---|
 | Read/write video | Mediabunny (MPL-2.0) + browser WebCodecs | Built for in-browser media conversion; far lighter than ffmpeg.wasm, whose core is GPL |
 | AAC fallback | `@mediabunny/aac-encoder` | For browsers that cannot encode AAC themselves; loaded only if needed |
-| Noise reduction | Depends on question 1 | See below |
+| Noise reduction | Our own spectral reduction (DSP, no AI model) | Speech models remove music; see below |
 | App | TypeScript + Vite, no UI framework | One small screen; builds to static files |
 
-All libraries, WASM and model files are served from the app itself, with no
+All libraries and WASM files are served from the app itself, with no
 third-party CDN requests at runtime.
 
-### Noise reduction options
+## Noise reduction for music
 
-| Option | Good for | Trade-off |
-|---|---|---|
-| **DeepFilterNet3** (neural) | Speech over almost any noise | Larger download, slower; treats music and ambience as noise |
-| **RNNoise** (small neural) | Speech, on slow devices | Lower quality; same speech-only limitation |
-| **Spectral reduction** (classic DSP) | Steady hiss/hum/fan under any content, including music | Weak on changing noise; can sound "watery" if pushed |
+AI speech denoisers (DeepFilterNet, RNNoise) are ruled out: they are trained to keep
+voices and would treat instruments as noise. Instead:
+
+1. **Learn the noise.** Find the quietest part of the recording, ideally a moment
+   before or after the music, and measure its noise at each frequency. The user can
+   optionally mark a noise-only moment themselves, which is more reliable.
+2. **Turn the noise down** at each frequency by an amount set by the strength slider,
+   with smoothing to limit "watery" artifacts.
+3. **Protect the music.** Note attacks are preserved, and stereo channels are treated
+   together so the stereo image does not wander.
+
+Works well on steady noise: hiss, hum, fans, air conditioning. It cannot cleanly
+remove changing sounds such as talking, crowd noise, traffic or wind. Quiet
+tails and cymbals can lose some detail at high strength, so the slider and
+preview matter.
 
 ## Mastering ("Enhance")
 
@@ -57,7 +79,8 @@ One **Enhance** knob, 0 to 100%, drives this chain:
 1. **Auto level:** measure the loudness of the whole file and bring it to a sensible
    target. A one-knob compressor alone reacts to input level, so a very quiet
    recording would otherwise barely be affected.
-2. **Leveler:** slowly raises quiet passages, such as someone far from the mic.
+2. **Leveler:** slowly raises quiet passages, such as a soft verse. Kept gentle so the
+   music's natural dynamics are not flattened.
 3. **Multiband compression:** low, mid and high bands are evened out separately,
    giving the fuller, "finished" sound.
 4. **Limiter:** look-ahead, with a ceiling of about -1 dBTP so nothing clips. The
@@ -68,45 +91,43 @@ Safeguards:
 - **Leftover noise:** lifting quiet parts also lifts remaining noise. The leveler does
   not boost pauses below a noise threshold, and its maximum boost is capped.
 - **0% bypasses the whole stage**, except the limiter as a clipping safety net.
+- **The knob starts at 0.** Nothing is applied unless the user chooses it.
 - Loudness must be measured first, so the audio is processed in two passes.
 
 ## User interface
 
-One page: choose or drop a file -> settings (Enhance knob) -> process with
-progress and cancel -> download. Clear errors for no audio track, unsupported
+One page: choose or drop a file -> adjust Noise reduction and Enhance ->
+preview with a before/after switch -> export with progress and cancel -> save.
+Designed for a phone screen first. In the preview, before and after are matched in
+position so switching does not lose your place. Clear errors for no audio track, unsupported
 codec, or unsupported browser.
 
 ## Build steps
 
-1. **Prototype the risky parts:** chosen denoiser running in a worker, and a
+1. **Prototype the risky parts:** spectral denoiser on real music, and a
    video-copy/audio-replace round trip. Measure speed, memory and quality.
 2. **Pipeline:** decode, resample, denoise, master, encode, mux.
 3. **Interface.**
-4. **Offline support and deployment**, per the answers below.
+4. **Deployment** to GitHub Pages with a GitHub Actions workflow that publishes from
+   `main`, so no extra branch is needed. Pages must be enabled once in the repo settings.
+   The app is also cached on the device so it can open without internet.
 5. **Tests**
    - Unit: output never exceeds the ceiling at any Enhance setting; quiet passages are
      raised; pauses are not.
-   - End to end in Chromium: noisy speech in, measurable noise reduction out,
+   - End to end in Chromium: noisy music in, measurable noise reduction out,
      video packets byte-identical, A/V sync kept.
    - Edge cases: no audio, mono/stereo, 44.1 kHz, long files.
-   - Real iPhone/Safari testing needs a physical device.
+   - Final check on the Pixel 9 itself, by the user; it cannot be tested from here.
 
 ## Known risks
 
-- **Browser support varies**, mostly on older Safari. Exact minimum versions will be
-  confirmed in step 1.
-- **Large files:** writing directly to disk is not available in every browser. Others
-  must hold or temporarily store the output, which limits file size on phones.
+- **Large files on a phone:** a full song in 4K can exceed 1 GB. Output is written to
+  the browser's on-device storage rather than memory where possible.
+- **Android may stop background tabs**, so the app should stay open during export.
 - **Surround audio** may need downmixing to stereo.
-- **Denoiser packaging:** third-party browser builds of DeepFilterNet vary in
-  maturity; provenance, license and network behaviour are checked before adopting one.
+- **Denoising music is a trade-off.** Quality depends heavily on the type of noise.
 
-## Open questions
+## Open question
 
-1. What is mainly in the videos: speech, or music/ambience too?
-2. Which devices and browsers must work?
-3. Which file formats, and how long/large are typical files?
-4. Should noise reduction have a strength control or be a single fixed setting?
-5. Is a before/after preview needed prior to export?
-6. Where will it be hosted, and must it reopen with no internet?
-7. What should the Enhance knob default to: off, or a moderate setting?
+What is the noise in the recordings: steady (hiss, hum, fan) or changing (crowd,
+talking, wind)? Steady noise suits this plan; changing noise would need a rethink.
